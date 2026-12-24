@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>دفتر ديون النورس</title>
+<style>
+:root{--bg:#eef4f5;--card:#fff;--ink:#102a35;--sea:#0b6470;--owe:#b3362b;--paid:#1d7a4c;--line:#c9dadd;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1c22;--card:#142a32;--ink:#e6f1f2;--sea:#2b97a3;--owe:#ff8a7d;--paid:#6fd39f;--line:#29454e;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Tahoma,sans-serif}
+header{background:var(--sea);color:#fff;padding:14px;display:flex;justify-content:space-between;align-items:center}
+h1{margin:0;font-size:22px}
+main{max-width:560px;margin:auto;padding:12px}
+input,button,.btn{font:inherit;width:100%;padding:11px;margin:5px 0;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button,.btn{background:var(--sea);border:0;color:#fff;display:block;text-align:center;text-decoration:none;cursor:pointer}
+button.small{width:auto;padding:3px 10px;margin:0 4px;font-size:14px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:12px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.owe{color:var(--owe);font-weight:bold}.paid{color:var(--paid);font-weight:bold}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>دفتر ديون النورس</h1><button class="small" id="out" hidden>خروج</button></header>
+<main>
+<form id="login">
+  <input id="email" type="email" placeholder="الإيميل" required>
+  <input id="pass" type="password" placeholder="كلمة السر" required>
+  <button>دخول</button>
+</form>
+<section id="list" hidden>
+  <input id="search" placeholder="ابحث عن زبون">
+  <div id="customers"></div>
+  <form id="addC">
+    <input id="cname" placeholder="اسم الزبون الجديد" required>
+    <input id="cphone" inputmode="tel" placeholder="رقم الواتساب 09xxxxxxxx">
+    <button>إضافة زبون</button>
+  </form>
+</section>
+<section id="one" hidden>
+  <button id="back">رجوع للزبائن</button>
+  <h2 id="title"></h2>
+  <p id="bal"></p>
+  <div id="ownerC"></div>
+  <input id="amount" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="المبلغ (د.ل)">
+  <input id="note" placeholder="ملاحظة">
+  <button id="debt">سجّل دين</button>
+  <button id="pay">سجّل دفعة</button>
+  <a class="btn" id="wa" target="_blank" rel="noopener">ذكّره في واتساب</a>
+  <div id="entries"></div>
+</section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// حط بيانات مشروعك هنا (المفتاح العام anon فقط، أبداً مش service_role)
+const URL_ = "https://icfxdxxrbwpzpdmnozog.supabase.co";
+const KEY = "sb_publishable_vKDUe6Oc-0DW09SEwPs02Q_kOzefHCd";
+const $ = id => document.getElementById(id);
+let db, owner = false, all = [], cur = null;
+
+function el(tag, text, cls){const e=document.createElement(tag);e.textContent=text??"";if(cls)e.className=cls;return e}
+function show(id){["login","list","one"].forEach(x=>$(x).hidden=x!==id);$("out").hidden=id==="login"}
+function check(r){if(r.error){alert("ما تمتش العملية: "+r.error.message);throw r.error}return r.data}
+const money = n => Number(n).toFixed(2)+" د.ل";
+
+async function start(){
+  const {data:{user}} = await db.auth.getUser();
+  if(!user) return show("login");
+  const me = check(await db.from("staff").select("role").eq("user_id",user.id).maybeSingle());
+  if(!me){alert("هذا الحساب مش مضاف للموظفين");await db.auth.signOut();return show("login")}
+  owner = me.role==="owner";
+  await load(); show("list");
+}
+async function load(){
+  all = check(await db.from("balances").select("*").order("name"));
+  render();
+}
+function render(){
+  const q=$("search").value.trim();
+  $("customers").replaceChildren(...all.filter(c=>c.name.includes(q)).map(c=>{
+    const r=el("div","","row");
+    r.append(el("span",c.name),el("span",money(c.balance),c.balance>0?"owe":"paid"));
+    r.onclick=()=>open_(c.id); return r;
+  }));
+}
+function ownerButtons(box, table, row, field, label){
+  const edit=el("button","تعديل","small"), del=el("button","حذف","small");
+  edit.onclick=async()=>{
+    const v=prompt(label,row[field]); if(v===null||!v.trim())return;
+    check(await db.from(table).update({[field]:v.trim()}).eq("id",row.id).select().single());
+    await load(); open_(cur.id);
+  };
+  del.onclick=async()=>{
+    if(!confirm("متأكد تبي تحذف؟"))return;
+    check(await db.from(table).delete().eq("id",row.id).select().single());
+    await load(); table==="customers"?show("list"):open_(cur.id);
+  };
+  box.append(edit,del);
+}
+async function open_(id){
+  cur=all.find(c=>c.id===id);
+  const rows=check(await db.from("entries").select("*").eq("customer_id",id).order("created_at",{ascending:false}).limit(100));
+  const staff=check(await db.from("staff").select("user_id,name"));
+  $("title").textContent=cur.name;
+  $("bal").textContent="الباقي عليه: "+money(cur.balance);
+  $("bal").className=cur.balance>0?"owe":"paid";
+  $("ownerC").replaceChildren();
+  if(owner){ownerButtons($("ownerC"),"customers",cur,"name","اسم الزبون");ownerButtons($("ownerC"),"customers",cur,"phone","رقم الهاتف");$("ownerC").children[3].remove()}
+  let p=(cur.phone||"").replace(/\D/g,"").replace(/^00/,"").replace(/^0/,"218");
+  $("wa").hidden=!p||cur.balance<=0;
+  $("wa").href="https://wa.me/"+p+"?text="+encodeURIComponent(`السلام عليكم ${cur.name}، تذكير من محل النورس: الباقي عليكم ${money(cur.balance)}. شكراً لكم.`);
+  $("entries").replaceChildren(...rows.map(e=>{
+    const r=el("div","","row"), who=staff.find(s=>s.user_id===e.created_by)?.name||"";
+    r.append(el("span",`${e.kind==="debt"?"دين":"دفعة"} ${e.note||""} (${new Date(e.created_at).toLocaleDateString("ar-LY")} ${who})`),
+             el("span",money(e.amount),e.kind==="debt"?"owe":"paid"));
+    if(owner){const b=el("span");ownerButtons(b,"entries",e,"amount","المبلغ");r.append(b)}
+    return r;
+  }));
+  show("one");
+}
+async function add(kind){
+  const amount=Number($("amount").value);
+  if(!(amount>0))return alert("اكتب المبلغ");
+  $("debt").disabled=$("pay").disabled=true;
+  try{
+    check(await db.from("entries").insert({customer_id:cur.id,kind,amount,note:$("note").value}));
+    $("amount").value=$("note").value="";
+    await load(); await open_(cur.id);
+  }finally{$("debt").disabled=$("pay").disabled=false}
+}
+
+if(URL_.startsWith("PUT_")){
+  $("login").replaceChildren(el("p","الصفحة مازالت مش مربوطة بقاعدة البيانات. اتبع ملف الخطوات."));
+}else{
+  db=supabase.createClient(URL_,KEY);
+  $("login").onsubmit=async e=>{e.preventDefault();check(await db.auth.signInWithPassword({email:$("email").value,password:$("pass").value}));start()};
+  $("out").onclick=async()=>{await db.auth.signOut();location.reload()};
+  $("search").oninput=render;
+  $("back").onclick=()=>show("list");
+  $("debt").onclick=()=>add("debt");
+  $("pay").onclick=()=>add("payment");
+  $("addC").onsubmit=async e=>{e.preventDefault();check(await db.from("customers").insert({name:$("cname").value.trim(),phone:$("cphone").value.trim()}));e.target.reset();load()};
+  start();
+}
+</script>
+</body>
+</html>
